@@ -254,6 +254,7 @@ def grade_predictions(predictions_path: Path) -> dict[str, Any]:
         "accuracy_strict": mean(1.0 if s >= 0.5 else 0.0 for _, s in scored),
         "n_lookup_attempted": sum(lk["lookup_attempted"] for lk in lookups),
         "n_lookup_blocked_calls": sum(lk["lookup_blocked"] for lk in lookups),
+        "n_lookup_filtered_calls": sum(lk["lookup_filtered"] for lk in lookups),
         # Tasks that tried a lookup counted wrong, blocked or not.
         "accuracy_soft_lookups_wrong": mean(clean),
         "accuracy_strict_lookups_wrong": mean(1.0 if s >= 0.5 else 0.0 for s in clean),
