@@ -339,13 +339,15 @@ zig build -Doptimize=ReleaseFast
 # Set the API key for whichever provider you'll use
 export GOOGLE_API_KEY=...
 
-# Strongly recommended: route the lightpanda `search` tool through Tavily.
-# When unset, search falls back to scraping DuckDuckGo's HTML endpoint —
-# noisier results, may rate-limit under concurrency. Google scraping was
-# tried and dropped because Lightpanda's User-Agent and TLS fingerprint
-# get blocked or fed a consent wall on essentially every query.
-export TAVILY_API_KEY=tvly-...
 ```
+
+Lightpanda's `search` tool always runs on Keenable's keyless public endpoint:
+the runners strip `BRAVE_API_KEY`, `TAVILY_API_KEY`, `EXA_API_KEY`,
+`PARALLEL_API_KEY` and `KEENABLE_API_KEY` from the browser's environment, for
+the native agent and the MCP backends alike. Every run then searches the same
+engine, and none moves to another engine mid-campaign when a paid key runs
+out. The keyless endpoint allows about 1,000 searches per hour per IP, so run
+one benchmark at a time.
 
 ## Running
 

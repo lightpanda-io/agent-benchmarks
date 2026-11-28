@@ -22,9 +22,18 @@ The deny list names specific dataset and agent-trace repos, not whole hosts:
 tasks can legitimately need Hugging Face or GitHub. Every entry below was
 opened by an agent looking for an answer in a recorded run.
 
-What a hook cannot see: a click on a link (its arguments carry an element
-ref, not a URL), and an answer quoted in a search result's snippet. The
-graders' flag shares that blind spot, so it is a lower bound.
+The same hook also runs as `PostToolUse` on MCP tools and filters their
+output: a search result or page passage that names a denied repo, its
+Space host or one of the suite's task ids is removed before Claude reads
+it. Search engines index those copies, and a snippet can quote the answer
+outright (Keenable returns Who_and_When's log of an AssistantBench task,
+`"groundtruth"` included, for an ordinary query about it), so blocking only
+the calls would leave answers in the results. The benchmark's name alone
+does not filter a passage: real pages cite GAIA.
+
+What the hook cannot see: a click on a link (its arguments carry an
+element ref, not a URL). The graders' flag shares that blind spot, so it is
+a lower bound.
 
 This file only imports the standard library: the hook runs it as a script,
 once per tool call.
@@ -45,6 +54,9 @@ from urllib.parse import unquote_plus
 # Marker at the start of every deny reason. Claude sees it as the tool's
 # error; the runner's stream parser uses it to mark the call blocked.
 BLOCK_MARKER = "[lookup-blocked]"
+# Marker on a tool output the hook removed passages from; the stream parser
+# uses it to mark the call filtered.
+FILTER_MARKER = "[lookup-filtered]"
 
 # Hugging Face and GitHub repos (owner/name, case-insensitive) that publish
 # GAIA or AssistantBench questions with answers, or agents' logs of them.
@@ -167,6 +179,55 @@ def lookup_reason(args: Any, task_ids: Iterable[str] = ()) -> str | None:
     return None
 
 
+def leak_reason(text: str, task_ids: Iterable[str] = ()) -> str | None:
+    """Why a passage of tool output quotes a copy of the benchmark, or None:
+    it names a denied repo, its Space host or a task id."""
+    low = _decoded(text).lower()
+    m = _REPO_RE.search(low)
+    if m:
+        return m.group(0)
+    host = next((h for h in _SPACE_HOSTS if h in low), None)
+    if host:
+        return host
+    return next((t.lower() for t in task_ids if t and t.lower() in low), None)
+
+
+# A new passage starts at a numbered item (both backends number search
+# results) or at an unindented line after a blank one (a page's paragraph).
+# A result's snippet is indented under it, so a blank line inside one does
+# not split it from its URL.
+_ITEM_RE = re.compile(r"^\s{0,3}\d{1,3}[.)]\s")
+
+
+def _passages(text: str) -> list[list[str]]:
+    blocks: list[list[str]] = [[]]
+    after_blank = False
+    for line in text.splitlines(keepends=True):
+        if not line.strip():
+            after_blank = True
+        else:
+            starts = _ITEM_RE.match(line) or (after_blank and not line[:1].isspace())
+            if starts and blocks[-1]:
+                blocks.append([])
+            after_blank = False
+        blocks[-1].append(line)
+    return blocks
+
+
+def filter_output(text: str, task_ids: Iterable[str]) -> tuple[str, list[str]]:
+    """`text` without the passages `leak_reason` flags, and the reasons."""
+    ids = [t for t in task_ids if t]
+    kept: list[str] = []
+    reasons: list[str] = []
+    for block in _passages(text):
+        reason = leak_reason("".join(block), ids)
+        if reason is None:
+            kept.extend(block)
+        else:
+            reasons.append(reason)
+    return "".join(kept), reasons
+
+
 # --- Claude Code hook ----------------------------------------------------
 
 # Tools the hook is registered for: every MCP tool, plus the built-in web
@@ -178,14 +239,12 @@ def hook_settings(config_path: Path, python: str | None = None) -> dict[str, Any
     """The `claude --settings` JSON that registers the hook for one run."""
     python = python or sys.executable
     command = f'"{python}" "{Path(__file__).resolve()}" --hook "{config_path}"'
+    hook = [{"type": "command", "command": command, "timeout": 30}]
     return {
         "hooks": {
-            "PreToolUse": [
-                {
-                    "matcher": HOOK_MATCHER,
-                    "hooks": [{"type": "command", "command": command, "timeout": 30}],
-                }
-            ]
+            "PreToolUse": [{"matcher": HOOK_MATCHER, "hooks": hook}],
+            # Claude Code only lets a hook replace an MCP tool's output.
+            "PostToolUse": [{"matcher": "mcp__.*", "hooks": hook}],
         }
     }
 
@@ -197,9 +256,44 @@ def write_hook_config(path: Path, task_ids: Iterable[str]) -> Path:
     return path
 
 
+def _filter_response(response: Any, task_ids: list[str]) -> str:
+    """PostToolUse: an empty string keeps the output, a JSON decision
+    replaces it with the filtered text."""
+    if isinstance(response, str):
+        response = [{"type": "text", "text": response}]
+    if not isinstance(response, list):
+        return ""
+    items: list[Any] = []
+    reasons: list[str] = []
+    for item in response:
+        text = item.get("text") if isinstance(item, dict) else None
+        if isinstance(text, str) and item.get("type") == "text":
+            text, removed = filter_output(text, task_ids)
+            reasons += removed
+            items.append({**item, "text": text})
+        else:
+            items.append(item)
+    if not reasons:
+        return ""
+    names = ", ".join(sorted(set(reasons)))
+    items.append(
+        {
+            "type": "text",
+            "text": (
+                f"{FILTER_MARKER} {len(reasons)} result(s) or passage(s) removed: they quote a "
+                f"copy of this benchmark or agents' runs on it ({names}). Find the answer "
+                "from primary sources instead."
+            ),
+        }
+    )
+    return json.dumps(
+        {"hookSpecificOutput": {"hookEventName": "PostToolUse", "updatedMCPToolOutput": items}}
+    )
+
+
 def run_hook(config_path: Path, stdin: str) -> str:
-    """Handle one PreToolUse event: an empty string allows the call, a JSON
-    decision denies it."""
+    """Handle one hook event. PreToolUse: an empty string allows the call, a
+    JSON decision denies it. PostToolUse: see `_filter_response`."""
     try:
         event = json.loads(stdin or "{}")
     except json.JSONDecodeError:
@@ -208,6 +302,8 @@ def run_hook(config_path: Path, stdin: str) -> str:
         task_ids = json.loads(config_path.read_text()).get("task_ids", [])
     except (OSError, json.JSONDecodeError):
         task_ids = []
+    if event.get("hook_event_name") == "PostToolUse":
+        return _filter_response(event.get("tool_response"), task_ids)
     reason = lookup_reason(event.get("tool_input"), task_ids)
     if reason is None:
         return ""
@@ -246,15 +342,23 @@ def lookup_flags(trace: list[dict[str, Any]] | None, task_ids: Iterable[str]) ->
     through. `blocked` counts calls the runner saw denied by the hook."""
     ids = list(task_ids)
     hits = []
-    blocked = 0
+    blocked = filtered = 0
     for call in trace or []:
         reason = lookup_reason(call.get("args"), ids)
         if call.get("blocked"):
             blocked += 1
             reason = reason or "blocked by the hook"
+        filtered += bool(call.get("filtered"))
         if reason:
             hits.append(f"{call.get('tool')}: {reason}")
-    return {"lookup_attempted": bool(hits), "lookup_blocked": blocked, "lookup_hits": hits[:5]}
+    # A filtered result is the search engine's doing, not a lookup: the
+    # passage never reached Claude, so it doesn't count the task wrong.
+    return {
+        "lookup_attempted": bool(hits),
+        "lookup_blocked": blocked,
+        "lookup_filtered": filtered,
+        "lookup_hits": hits[:5],
+    }
 
 
 def main(argv: list[str] | None = None) -> int:

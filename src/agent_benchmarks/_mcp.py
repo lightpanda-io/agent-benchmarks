@@ -35,8 +35,9 @@ import time
 from pathlib import Path
 from typing import Any
 
+from .common import SEARCH_KEY_ENV
 from .common import extract_answer_envelope as _extract_answer_envelope
-from .lookup_block import BLOCK_MARKER, DENIED_REPOS, HOOK_MATCHER, hook_settings
+from .lookup_block import BLOCK_MARKER, DENIED_REPOS, FILTER_MARKER, HOOK_MATCHER, hook_settings
 
 STDERR_TAIL_BYTES = 8 * 1024
 
@@ -663,7 +664,11 @@ def run_mcp_task(
     # ~/.claude/.credentials.json (the Max OAuth token). We learned this the
     # hard way: an earlier "clean" run returned `"Credit balance is too low"`
     # as the prediction on tasks where the API key billing hit its cap.
-    env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}
+    # The MCP servers inherit this env: without the search keys, Lightpanda's
+    # `search` cascade falls through to Keenable's public endpoint.
+    env = {
+        k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY" and k not in SEARCH_KEY_ENV
+    }
 
     started = time.monotonic()
     timed_out = False
@@ -835,17 +840,19 @@ def _parse_claude_stream(
             if isinstance(cost, (int, float)):
                 total_cost_usd = float(cost)
         elif etype == "user":
-            # A tool_result carrying the lookup hook's marker
-            # is a call the hook denied.
+            # A tool_result carrying the lookup hook's marker is a call the
+            # hook denied, or one whose output it filtered.
             for block in (evt.get("message") or {}).get("content") or []:
-                if (
-                    isinstance(block, dict)
-                    and block.get("type") == "tool_result"
-                    and BLOCK_MARKER in _tool_result_text(block.get("content"))
-                ):
-                    i = trace_index_by_id.get(block.get("tool_use_id", ""))
-                    if i is not None:
-                        trace[i]["blocked"] = True
+                if not (isinstance(block, dict) and block.get("type") == "tool_result"):
+                    continue
+                i = trace_index_by_id.get(block.get("tool_use_id", ""))
+                if i is None:
+                    continue
+                text = _tool_result_text(block.get("content"))
+                if BLOCK_MARKER in text:
+                    trace[i]["blocked"] = True
+                if FILTER_MARKER in text:
+                    trace[i]["filtered"] = True
         # else: system, status events — skipped
 
     if not saw_result:
@@ -964,6 +971,7 @@ def add_common_mcp_args(parser: Any) -> None:
         default=True,
         help="Deny tool calls that look up the benchmark's own answers (its task ids, "
         "its name in a search, copies of it and of agents' runs on it; see "
-        "lookup_block.py) with a Claude Code PreToolUse hook on every MCP tool. On by "
-        "default; recorded in manifest.json.",
+        "lookup_block.py) with a Claude Code PreToolUse hook on every MCP tool, and "
+        "remove search results and passages that quote copies of it from MCP tool "
+        "output with a PostToolUse hook. On by default; recorded in manifest.json.",
     )
