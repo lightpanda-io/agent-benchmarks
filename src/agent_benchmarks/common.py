@@ -210,6 +210,16 @@ def parse_lightpanda_usage(stderr: str) -> dict[str, Any] | None:
     return None
 
 
+# Every benchmark searches through Keenable's public endpoint, whatever keys
+# the caller's shell holds: one engine for every run and backend (pilotfish
+# uses it too), nothing that bills or caps out mid-campaign and silently moves
+# Lightpanda's cascade to another engine. The keyless limit is per client IP,
+# so run one benchmark at a time.
+SEARCH_KEY_ENV = frozenset(
+    {"BRAVE_API_KEY", "TAVILY_API_KEY", "EXA_API_KEY", "PARALLEL_API_KEY", "KEENABLE_API_KEY"}
+)
+
+
 def run_lightpanda_task(
     *,
     lightpanda: Path,
@@ -221,9 +231,7 @@ def run_lightpanda_task(
     attachment: Path | None = None,
     timeout_s: float,
     block_urls: list[str] | None = None,
-    search_engine: str | None = None,
     trace_path: Path | None = None,
-    drop_env: Iterable[str] = (),
 ) -> tuple[str, float, bool, str, int | None, list[dict[str, Any]], dict[str, Any] | None]:
     """Run a single task through lightpanda.
 
@@ -247,15 +255,13 @@ def run_lightpanda_task(
     if block_urls:
         # Lightpanda refuses these URLs and drops them from search results.
         cmd += ["--block-urls", ",".join(block_urls)]
-    if search_engine:
-        cmd += ["--search-engine", search_engine]
+    cmd += ["--search-engine", "keenable"]
     if trace_path is not None:
         cmd += ["--trace", str(trace_path), "--trace-results"]
 
     cmd = _wrap_with_cgroup_cap(cmd)
 
-    dropped = set(drop_env)
-    env = {k: v for k, v in os.environ.items() if k not in dropped}
+    env = {k: v for k, v in os.environ.items() if k not in SEARCH_KEY_ENV}
 
     started = time.monotonic()
     timed_out = False
@@ -379,13 +385,6 @@ def add_common_runner_args(parser: argparse.ArgumentParser, *, suite_name: str) 
         default=None,
         help="Override the browser User-Agent (forwarded to lightpanda --user-agent). "
         'Cannot contain "Mozilla" per Lightpanda\'s policy.',
-    )
-    parser.add_argument(
-        "--search-engine",
-        default=None,
-        choices=["auto", "brave", "tavily", "exa", "keenable"],
-        help="Pin the agent's `search` engine (default: Lightpanda's cascade, which "
-        "picks the first engine whose API key is set)",
     )
     parser.add_argument(
         "--out-dir",

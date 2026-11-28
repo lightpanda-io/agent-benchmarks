@@ -11,7 +11,7 @@ git clone https://github.com/browser-use/benchmark .bu-bench
 git -C .bu-bench checkout 1e0e2f1ed12d3dfbdfab6b7bff415ec090ff9f74
 
 uv run bubench-run --provider gemini --model gemini-3.8-flash \
-    --search-engine keenable --block-answer-sources \
+    --block-answer-sources \
     --lightpanda path/to/frozen/lightpanda --workers 2
 
 # Re-judge a finished run
@@ -31,8 +31,8 @@ category in turn; `--category` picks categories.
 - Step results come from the `--trace` file, which needs a binary with
   `--trace-results` (lightpanda-io/browser#3915). Without it, a run fails
   on the unknown flag.
-- `search` runs on Keenable's keyless endpoint: the runner removes the
-  Brave, Tavily, Exa and Keenable keys from the agent's environment.
+- `search` runs on Keenable's keyless endpoint, as in every suite: the
+  runner removes the search API keys from the agent's environment.
 
 ## Browser Use control
 

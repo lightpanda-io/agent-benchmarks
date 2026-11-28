@@ -142,7 +142,6 @@ def main(argv: list[str] | None = None) -> int:
             task_prompt=TASK_PROMPT_TEMPLATE.format(task=row["task"]),
             timeout_s=args.timeout,
             block_urls=block_urls,
-            search_engine=args.search_engine,
         )
         pred, envelope_note = extract_answer_envelope(pred)
         if envelope_note:

@@ -35,6 +35,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from .common import SEARCH_KEY_ENV
 from .common import extract_answer_envelope as _extract_answer_envelope
 from .lookup_block import BLOCK_MARKER, DENIED_REPOS, HOOK_MATCHER, hook_settings
 
@@ -663,7 +664,11 @@ def run_mcp_task(
     # ~/.claude/.credentials.json (the Max OAuth token). We learned this the
     # hard way: an earlier "clean" run returned `"Credit balance is too low"`
     # as the prediction on tasks where the API key billing hit its cap.
-    env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}
+    # The MCP servers inherit this env: without the search keys, Lightpanda's
+    # `search` cascade falls through to Keenable's public endpoint.
+    env = {
+        k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY" and k not in SEARCH_KEY_ENV
+    }
 
     started = time.monotonic()
     timed_out = False

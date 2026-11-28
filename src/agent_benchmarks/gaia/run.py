@@ -267,7 +267,6 @@ def main(argv: list[str] | None = None) -> int:
                 attachment=attachment,
                 timeout_s=args.timeout,
                 block_urls=block_urls,
-                search_engine=args.search_engine,
             )
             pred, envelope_note = extract_answer_envelope(raw_pred)
             if envelope_note:

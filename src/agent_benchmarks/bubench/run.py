@@ -43,10 +43,6 @@ from ..common import (
 from . import upstream
 from .grade import PROJECT_ROOT, add_judge_args, grade_predictions
 
-# Unset for the agent, so its `search` runs on Keenable's public endpoint:
-# no keyed engine to fall back to, and no Keenable key to lift the rate limit.
-SEARCH_KEY_ENV = ("BRAVE_API_KEY", "TAVILY_API_KEY", "EXA_API_KEY", "KEENABLE_API_KEY")
-
 
 def merge_run_trace(calls: list[dict[str, Any]], trace_path: Path) -> int | None:
     """Add the page each tool call left the agent on, its error flag and its
@@ -119,9 +115,7 @@ def main(argv: list[str] | None = None) -> int:
             task_prompt=task["confirmed_task"],
             timeout_s=args.timeout,
             block_urls=block_urls,
-            search_engine=args.search_engine,
             trace_path=trace_path,
-            drop_env=SEARCH_KEY_ENV,
         )
         return {
             "id": task["task_id"],
