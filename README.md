@@ -156,8 +156,14 @@ enforces:
 
 - `--strict-mcp-config` — blocks other MCP sources (including the user's
   own `~/.claude.json`).
-- `--disallowed-tools <comprehensive-list>` — explicit deny-list of every
-  built-in Claude Code tool. Lockdown is **load-bearing**: `--allowed-tools`
+- `--tools ToolSearch` — an allowlist of built-in Claude Code tools, so a
+  tool Claude Code adds later stays off by default. Deny lists miss those: a
+  GAIA worker once used `SendMessage` to ask another Claude session on the
+  same machine to transcribe its attachment, and earlier runs called
+  `RemoteTrigger` and `Workflow`.
+- `--disallowed-tools <comprehensive-list>` — a second layer: an explicit
+  deny list of every built-in tool, plus MCP tools a backend must not use
+  (e.g. browser-use's screenshot and `retry_with_agent`). `--allowed-tools`
   alone is *not* a hard restriction in `-p` mode (it's a permission-prompt
   bypass list, not a tool restriction).
 - `--system-prompt` (full replace, not append) — replaces Claude Code's
@@ -240,6 +246,16 @@ The manifest records `block_lookups`, and the graders add `lookup_attempted`
 per task plus a score with those tasks counted wrong, so runs with
 `--no-block-lookups` stay comparable.
 
+The same hook runs as `PostToolUse` on MCP tools and filters their output.
+Search engines index copies of the benchmarks, and a snippet can quote the
+gold answer outright (Keenable returns `Who_and_When`'s logs of GAIA and
+AssistantBench tasks for ordinary queries about them). A search result or
+page passage that names a denied repo or one of the suite's task ids is
+removed before Claude reads it, with a note saying so. The graders count
+these as `n_lookup_filtered_calls`; they don't count a task wrong, since the
+agent never saw the answer. The benchmark's name alone doesn't filter a
+passage: real pages cite GAIA.
+
 ### Running agent-browser standalone (no MCP)
 
 A second comparison path runs agent-browser's own `chat` mode directly, which
@@ -265,6 +281,14 @@ task, need a patched agent-browser build. Stock `chat` drops Gemini's thought
 signatures and stops at 300 s / 50 steps. See
 [`competitors/agent-browser-chat/`](competitors/agent-browser-chat/README.md)
 for the patch and build steps.
+
+### Requests to benchmark other tools
+
+We don't run or publish comparisons against third-party browsers or MCP
+servers on request. The harness is public: add a backend in
+`src/agent_benchmarks/_mcp.py`, run it yourself, and keep the
+`predictions.jsonl` traces so others can audit the runs. Fixes to the
+harness itself are welcome as PRs.
 
 
 ## Comparability across frameworks
